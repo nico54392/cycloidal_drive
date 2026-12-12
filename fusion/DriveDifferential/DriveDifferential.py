@@ -9,7 +9,7 @@ Each cycloid stage:  (disc - E) = (zp / zc) * (ring - E),   hub = disc
     stage 2:  o2 - E = k (0 - E)  (ring 2 fixed)  ->  o2 = -E / zc
     so        o2 - o1 = -k * R1            the blade opening only follows the servo
 
-Joints: JOINTS below lists each revolute joint by its browser name as (moving part, part it's measured from).
+Joints: JOINTS below lists each revolute or cylindrical joint (only the rotation is driven) by its browser name as (moving part, part it's measured from).
 Each joint gets set to angle(moving) - angle(reference), so joints can hang off the ground, a ring or the sleeve.
 Part angles: R1 ring 1, R2 ring 2 (fixed, 0), E sleeve, O1 hub 1 = disc 1, O2 hub 2 = disc 2, G ground/shaft (0).
 All angles are 0 at the as-built position, so build the joints with the parts where the script put them
@@ -106,9 +106,12 @@ def run(context):
             ui.messageBox('Missing joints: ' + ', '.join(missing) + '\n\nJoints in this design:\n' + '\n'.join(names)
                           + '\n\nRename yours or edit JOINTS at the top of DriveDifferential.py.')
             return
-        bad = [j.name for j in js.values() if j.jointMotion.jointType != adsk.fusion.JointTypes.RevoluteJointType]
+        # revolute, cylindrical and pin-slot joints all have a rotation value; only that is driven, any slide is left alone
+        turning = (adsk.fusion.JointTypes.RevoluteJointType, adsk.fusion.JointTypes.CylindricalJointType,
+                   adsk.fusion.JointTypes.PinSlotJointType)
+        bad = [j.name for j in js.values() if j.jointMotion.jointType not in turning]
         if bad:
-            ui.messageBox('These need to be revolute joints: ' + ', '.join(bad))
+            ui.messageBox('These need to be revolute, cylindrical or pin-slot joints: ' + ', '.join(bad))
             return
 
         def apply(a):
