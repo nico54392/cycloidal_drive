@@ -44,6 +44,15 @@ Sizes are user parameters (`cyc_*`, Modify > Change Parameters). Edit them and r
 
 For the two-stage differential, duplicate the stage and rotate the second disc and cam 180 deg about the shaft.
 
+### Playing the full differential
+
+`fusion/DriveDifferential` drives the two-stage assembly from the same equations as the sim. Fusion's motion links can't do it (disc 1 depends on both the servo and the motor, and a link only ties two joints), so this script sets every joint angle each frame instead. Delete or suppress the motion links first.
+
+Joints it looks for (revolute, angles 0 at the as-built position; names editable at the top of the script):
+`Ring 1 to Shaft`, `Sleeve to Shaft`, `Disk to Sleeve`, `Hub 1 to Shaft`, `Disk 2 to Sleeve`, `Hub 2 to Shaft`. Ring 2 and the main shaft stay grounded; ring 1 needs to be unground and given its revolute joint. If a part turns the wrong way, flip its entry in `SIGN`.
+
+Why it decouples: with the shared eccentric E and the same pin count in both stages, `o1 - E = k (R1 - E)` and `o2 - E = -k E` (k = zp/zc), so `o2 - o1 = -k R1`: the blades only follow the servo.
+
 ## CAD layouts
 
 `cad/` has R12 DXFs (mm, one layer per part), for Insert DXF in Fusion or any CAD:

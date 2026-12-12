@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion360",
+	"type": "script",
+	"author": "Nico Ramos",
+	"description": {
+		"": "Plays the two-stage cycloid wheg differential by driving every joint from the kinematic equations"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
