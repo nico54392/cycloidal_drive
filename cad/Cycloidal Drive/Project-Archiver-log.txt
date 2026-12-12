@@ -1,0 +1,24 @@
+
+============================================================
+Project Archiver export started 2026-12-12 18:56:40
+Hub: Universidad Politecnica de Madrid
+Project: Cycloidal Drive
+Folder: whole project
+Output folder: C:\Users\nico5\ProjectArchiver\Universidad Politecnica de Madrid\Cycloidal Drive\
+Design export types: STEP, STL
+Drawing export types: PDF
+Export electronics documents: yes
+File name option: Document name
+Preserve folder structure: yes
+Existing files: Skip existing files
+Skip designs used by other designs: no
+Include hidden bodies and components: no
+Export all versions: no
+============================================================
+Exported: Cycloidal Drive -> Cycloidal Drive.step, Cycloidal Drive.stl
+Exported: Cycloidal Drive (Assembly) -> Cycloidal Drive (Assembly).step, Cycloidal Drive (Assembly).stl
+Exported: Cycloidal Drive Stage 2 -> Cycloidal Drive Stage 2.step, Cycloidal Drive Stage 2.stl
+Exported: Shaft -> Shaft.step, Shaft.stl
+------------------------------------------------------------
+Project Archiver export finished 2026-12-12 18:57:01
+Exported 8 files to C:\Users\nico5\ProjectArchiver\Universidad Politecnica de Madrid\Cycloidal Drive\

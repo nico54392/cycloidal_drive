@@ -1,0 +1,311 @@
+[1mdiff --git a/cycloidal_drive_sim.py b/cycloidal_drive_sim.py[m
+[1mdeleted file mode 100644[m
+[1mindex 8239ce3..0000000[m
+[1m--- a/cycloidal_drive_sim.py[m
+[1m+++ /dev/null[m
+[36m@@ -1,344 +0,0 @@[m
+[31m-"""[m
+[31m-Two-input differential for the transformable wheel: planetary (as built) vs cycloidal (proposed variant).[m
+[31m-[m
+[31m-Both transmissions take the same two inputs[m
+[31m-    i1 = locomotion motor (drives output o1 = wheel)[m
+[31m-    i2 = reconfiguration servo (drives ring 1 through gear Q)[m
+[31m-and should give[m
+[31m-    o1 = i1[m
+[31m-    o2 - o1 = K * i2          (blade opening depends only on the servo)[m
+[31m-[m
+[31m-Planetary (Bravo Algaba, del Cerro, Barrientos, Machines draft, Eqs. 5-19):[m
+[31m-    shared sun S, stage 1 = S / P1 on C1 (= o1) / R1 (internal 38, external 50 driven by Q),[m
+[31m-    stage 2 = S / P2 on C2 (= o2) / R2 fixed.  Decoupling needs N_R2 = N_R1i.[m
+[31m-    K = N_R / (N_R + N_s) * N_Q / N_R1e[m
+[31m-[m
+[31m-Cycloidal variant (same topology, each epicyclic stage replaced by a cycloid stage):[m
+[31m-    shared eccentric E (plays the sun), stage 1 = pin ring 1 (driven by Q) + disc 1 -> flange o1,[m
+[31m-    stage 2 = fixed pin ring 2 + disc 2 -> flange o2.  Per stage:[m
+[31m-        (w_disc - w_E) / (w_ring - w_E) = z_p / z_c,   z_c = z_p - 1[m
+[31m-    Decoupling needs z_c1 = z_c2, and then[m
+[31m-        K_cyc = z_p / z_c * N_Q / N_R1e[m
+[31m-    Stage 2's eccentric lobe sits 180 deg from stage 1's so the two discs partly balance each other.[m
+[31m-[m
+[31m-What the script does[m
+[31m-    1. Integrates both transmissions from the same input profiles (positions, since everything is linear).[m
+[31m-    2. Checks itself every frame:[m
+[31m-         planetary  - both meshes of every planet roll without slip (Willis on each mesh);[m
+[31m-         cycloid    - every ring pin stays tangent to the closed-form disc profile (no gap, no cut),[m
+[31m-                      which independently confirms the cycloid kinematic relation above.[m
+[31m-    3. Animates both side by side with the relative output angle o2 - o1 plotted against K * servo angle.[m
+[31m-[m
+[31m-Usage[m
+[31m-    python wheg_differential_sim.py                  # writes wheg_differential.mp4[m
+[31m-    python wheg_differential_sim.py --gif            # also writes a GIF[m
+[31m-    python wheg_differential_sim.py --show           # interactive window instead of a file[m
+[31m-    python wheg_differential_sim.py --zp 15 --ecc 0.8[m
+[31m-[m
+[31m-Speeds in the animation are slowed down so the motion is visible; every ratio is the real one.[m
+[31m-Needs numpy and matplotlib (ffmpeg for MP4, pillow for GIF).[m
+[31m-"""[m
+[31m-import argparse[m
+[31m-import numpy as np[m
+[31m-import matplotlib[m
+[31m-import matplotlib.pyplot as plt[m
+[31m-from matplotlib.patches import Polygon, Circle[m
+[31m-from matplotlib.animation import FuncAnimation[m
+[31m-[m
+[31m-TAU = 2 * np.pi[m
+[31m-[m
+[31m-# ----------------------------------------------------------------------------------------------- parameters[m
+[31m-# Planetary, from the paper's Table 1 (m = 1 mm)[m
+[31m-M = 1.0[m
+[31m-NS, NP, NR, NR1E, NQ = 16, 11, 38, 50, 50[m
+[31m-assert (NS + NR) % 3 == 0 and NR == NS + 2 * NP, 'planetary assembly / closure'[m
+[31m-[m
+[31m-[m
+[31m-def parse():[m
+[31m-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)[m
+[31m-    p.add_argument('--zp', type=int, default=11, help='cycloid ring pins per stage (disc lobes = zp - 1)')[m
+[31m-    p.add_argument('--pin-circle', type=float, default=19.0, help='cycloid pin circle radius R, mm (same size as the 38T ring)')[m
+[31m-    p.add_argument('--pin-radius', type=float, default=2.0, help='ring pin radius, mm')[m
+[31m-    p.add_argument('--ecc', type=float, default=1.0, help='eccentricity e, mm')[m
+[31m-    p.add_argument('--fps', type=int, default=25)[m
+[31m-    p.add_argument('--duration', type=float, default=14.0, help='seconds of animation')[m
+[31m-    p.add_argument('--wheel', type=float, default=0.12, help='wheel speed while driving, rev/s (animation speed, slowed down)')[m
+[31m-    p.add_argument('--servo', type=float, default=120.0, help='servo travel to open the blades, degrees')[m
+[31m-    p.add_argument('--out', default='wheg_differential.mp4')[m
+[31m-    p.add_argument('--gif', action='store_true', help='also save a GIF')[m
+[31m-    p.add_argument('--show', action='store_true', help='show a window instead of saving')[m
+[31m-    return p.parse_args()[m
+[31m-[m
+[31m-[m
+[31m-# ----------------------------------------------------------------------------------------------- inputs[m
+[31m-def smoothstep(t, t0, t1):[m
+[31m-    s = np.clip((t - t0) / (t1 - t0), 0, 1)[m
+[31m-    return s * s * (3 - 2 * s)[m
+[31m-[m
+[31m-[m
+[31m-def input_profiles(t, wheel_rev_s, servo_deg):[m
+[31m-    """Locomotion speed changes while the servo holds, and the servo moves while the wheel drives."""[m
+[31m-    w1 = wheel_rev_s * TAU * (1 - 2.2 * smoothstep(t, 7.5, 9.0))          # drive, then slow and reverse at 7.5-9 s[m
+[31m-    th_i1 = np.concatenate([[0], np.cumsum((w1[1:] + w1[:-1]) / 2 * np.diff(t))])[m
+[31m-    th_i2 = np.radians(servo_deg) * (smoothstep(t, 2.0, 4.5) - smoothstep(t, 10.0, 12.5))   # open, hold, close[m
+[31m-    phase = np.where(t < 2, 'Driving, servo still: blades stay put',[m
+[31m-             np.where(t < 4.5, 'Driving + servo opening the blades',[m
+[31m-             np.where(t < 7.5, 'Driving, servo holding: opening stays fixed',[m
+[31m-             np.where(t < 10, 'Wheel slows and reverses, servo holding: opening still fixed',[m
+[31m-             np.where(t < 12.5, 'Reversing + servo closing the blades', 'Reversing, blades closed')))))[m
+[31m-    return th_i1, th_i2, phase[m
+[31m-[m
+[31m-[m
+[31m-# ----------------------------------------------------------------------------------------------- kinematics[m
+[31m-def planetary(th_i1, th_i2):[m
+[31m-    th_r1 = -(NQ / NR1E) * th_i2                                    # Eq. 6[m
+[31m-    th_c1 = th_i1                                                   # Eq. 5[m
+[31m-    th_s = (NS + NR) / NS * th_c1 - NR / NS * th_r1                 # Eq. 10[m
+[31m-    th_c2 = NS / (NR + NS) * th_s                                   # Eq. 14 (R2 fixed)[m
+[31m-    th_p1 = th_c1 - NS / NP * (th_s - th_c1)                        # planet spin from the sun mesh[m
+[31m-    th_p2 = th_c2 - NS / NP * (th_s - th_c2)[m
+[31m-    K = NR / (NR + NS) * NQ / NR1E[m
+[31m-    # self-check: the ring mesh of each planet must give the same planet spin (Willis on the second mesh)[m
+[31m-    err = max(np.max(np.abs((th_p1 - th_c1) - NR / NP * (th_r1 - th_c1))),[m
+[31m-              np.max(np.abs((th_p2 - th_c2) - NR / NP * (0 - th_c2))))[m
+[31m-    return dict(r1=th_r1, c1=th_c1, s=th_s, c2=th_c2, p1=th_p1, p2=th_p2, q=th_i2, K=K, mesh_err=err)[m
+[31m-[m
+[31m-[m
+[31m-def cycloid(th_i1, th_i2, zp):[m
+[31m-    zc = zp - 1[m
+[31m-    th_r1 = -(NQ / NR1E) * th_i2[m
+[31m-    o1 = th_i1[m
+[31m-    th_e = zp * th_r1 - zc * o1                     # stage 1: disc1 - ring1 = -(E - ring1)/zc, disc1 = o1[m
+[31m-    o2 = -(th_e + np.pi) / zc                       # stage 2: ring fixed, lobe at E + 180 deg[m
+[31m-    K = zp / zc * NQ / NR1E[m
+[31m-    return dict(r1=th_r1, o1=o1, o2=o2, e=th_e, q=th_i2, K=K, zc=zc)[m
+[31m-[m
+[31m-[m
+[31m-# ----------------------------------------------------------------------------------------------- geometry[m
+[31m-def rot(a):[m
+[31m-    c, s = np.cos(a), np.sin(a)[m
+[31m-    return np.array([[c, -s], [s, c]])[m
+[31m-[m
+[31m-[m
+[31m-def gear_outline(z, m=M, internal=False):[m
+[31m-    """Simple trapezoidal teeth on the pitch circle; tooth k is centred on angle 2*pi*k/z."""[m
+[31m-    r = m * z / 2[m
+[31m-    tip, root = (r - m, r + 1.25 * m) if internal else (r + m, r - 1.25 * m)[m
+[31m-    p = TAU / z[m
+[31m-    pts = [][m
+[31m-    for k in range(z):[m
+[31m-        c = k * p[m
+[31m-        for rad, da in ((root, -0.32 * p), (tip, -0.14 * p), (tip, 0.14 * p), (root, 0.32 * p)):[m
+[31m-            pts.append((rad * np.cos(c + da), rad * np.sin(c + da)))[m
+[31m-    return np.array(pts)[m
+[31m-[m
+[31m-[m
+[31m-def mesh_phase_external(za, phi_a, alpha, zb):[m
+[31m-    """Initial angle of gear B (external mesh with A along direction alpha from A) so teeth interleave."""[m
+[31m-    # invariant: za*(alpha - phi_a) + zb*(alpha + pi - phi_b) = pi (mod 2 pi)[m
+[31m-    return alpha + np.pi - (np.pi - za * (alpha - phi_a)) / zb[m
+[31m-[m
+[31m-[m
+[31m-def mesh_phase_internal(zring, phi_ring, alpha, zb):[m
+[31m-    """Initial angle of planet B inside a ring (planet centre at direction alpha from the ring centre)."""[m
+[31m-    # invariant: zring*(alpha - phi_ring) - zb*(alpha - phi_b) = pi (mod 2 pi)  -> solve for phi_ring given planet[m
+[31m-    return alpha - (zring * (alpha - phi_ring) - np.pi) / zb[m
+[31m-[m
+[31m-[m
+[31m-def ring_phase_for_planet(zring, alpha, zb, phi_b):[m
+[31m-    return alpha - (np.pi + zb * (alpha - phi_b)) / zring[m
+[31m-[m
+[31m-[m
+[31m-def cycloid_profile(R, Rr, E, N, n=1500):[m
+[31m-    t = np.linspace(0, TAU, n, endpoint=False)[m
+[31m-    psi = np.arctan2(np.sin((1 - N) * t), R / (E * N) - np.cos((1 - N) * t))[m
+[31m-    x = R * np.cos(t) - Rr * np.cos(t + psi) - E * np.cos(N * t)[m
+[31m-    y = -R * np.sin(t) + Rr * np.sin(t + psi) + E * np.sin(N * t)[m
+[31m-    return np.c_[x, y][m
+[31m-[m
+[31m-[m
+[31m-def pin_contact_error(profile, R, Rr, E, N, ecc_angle, disc_rel_angle, ring_angle=0.0):[m
+[31m-    """Largest |distance pin-surface - Rr| over all pins, in the disc frame. 0 = every pin tangent."""[m
+[31m-    ang = ring_angle + TAU * np.arange(N) / N[m
+[31m-    pins = np.c_[R * np.cos(ang), R * np.sin(ang)][m
+[31m-    c = E * np.array([np.cos(ecc_angle), np.sin(ecc_angle)])[m
+[31m-    pd = (pins - c) @ rot(-(disc_rel_angle + ring_angle)).T[m
+[31m-    d = np.min(np.linalg.norm(profile[None] - pd[:, None], axis=2), axis=1) - Rr[m
+[31m-    return np.max(np.abs(d))[m
+[31m-[m
+[31m-[m
+[31m-# ----------------------------------------------------------------------------------------------- main[m
+[31m-def main():[m
+[31m-    a = parse()[m
+[31m-    zp, Rpin, Rr, E = a.zp, a.pin_circle, a.pin_radius, a.ecc[m
+[31m-    zc = zp - 1[m
+[31m-    K1 = E * zp / Rpin[m
+[31m-    if not K1 < 1:[m
+[31m-        raise SystemExit(f'K1 = e*zp/R = {K1:.2f} must be < 1: lower --ecc or raise --pin-circle')[m
+[31m-    if 2 * Rr >= 2 * Rpin * np.sin(np.pi / zp):[m
+[31m-        raise SystemExit('Pins overlap: lower --pin-radius or --zp')[m
+[31m-[m
+[31m-    t = np.arange(0, a.duration, 1 / a.fps)[m
+[31m-    th_i1, th_i2, phase = input_profiles(t, a.wheel, a.servo)[m
+[31m-    P = planetary(th_i1, th_i2)[m
+[31m-    C = cycloid(th_i1, th_i2, zp)[m
+[31m-[m
+[31m-    # ---- self-checks[m
+[31m-    prof = cycloid_profile(Rpin, Rr, E, zp, n=4000)[m
+[31m-    err1 = err2 = 0.0[m
+[31m-    for k in range(0, len(t), max(1, len(t) // 120)):[m
+[31m-        # stage 1: disc relative to ring 1 = o1 - r1, eccentric relative to ring 1 = e - r1[m
+[31m-        err1 = max(err1, pin_contact_error(prof, Rpin, Rr, E, zp, C['e'][k], C['o1'][k] - C['r1'][k], C['r1'][k]))[m
+[31m-        err2 = max(err2, pin_contact_error(prof, Rpin, Rr, E, zp, C['e'][k] + np.pi, C['o2'][k], 0.0))[m
+[31m-    rel_p = (P['c2'] - P['c1']) - (P['c2'][0] - P['c1'][0])[m
+[31m-    rel_c = (C['o2'] - C['o1']) - (C['o2'][0] - C['o1'][0])[m
+[31m-    dec_p = np.max(np.abs(rel_p - P['K'] * th_i2))[m
+[31m-    dec_c = np.max(np.abs(rel_c - C['K'] * th_i2))[m
+[31m-    w_e = np.gradient(C['e'], t) / TAU[m
+[31m-    w_s = np.gradient(P['s'], t) / TAU[m
+[31m-    w_1 = np.gradient(th_i1, t) / TAU[m
+[31m-    print('Planetary   K = %.4f   planet mesh check %.1e rad   o2-o1 vs K*i2 %.1e rad' % (P['K'], P['mesh_err'], dec_p))[m
+[31m-    print('Cycloid     K = %.4f   pin contact check %.1e / %.1e mm   o2-o1 vs K*i2 %.1e rad' % (C['K'], err1, err2, dec_c))[m
+[31m-    print('            zp %d, zc %d, e %.2f mm, R %.1f mm, pin r %.1f mm, K1 %.2f' % (zp, zc, E, Rpin, Rr, K1))[m
+[31m-    print('Peak speeds over the run, relative to peak wheel speed (servo motion included): sun %.2fx, eccentric %.1fx' % (np.max(np.abs(w_s)) / np.max(np.abs(w_1)), np.max(np.abs(w_e)) / np.max(np.abs(w_1))))[m
+[31m-    assert P['mesh_err'] < 1e-9 and dec_p < 1e-9 and dec_c < 1e-9, 'kinematic self-check failed'[m
+[31m-    assert max(err1, err2) < 1e-3, 'cycloid pins left the disc profile: kinematics or profile is wrong'[m
+[31m-[m
+[31m-    # ---- figure[m
+[31m-    matplotlib.rcParams.update({'font.size': 9})[m
+[31m-    fig = plt.figure(figsize=(15, 8.6))[m
+[31m-    gs = fig.add_gridspec(2, 3, width_ratios=[1.35, 0.95, 1.2], hspace=0.28, wspace=0.12)[m
+[31m-    axP1, axP2, axC1, axC2 = (fig.add_subplot(gs[r, c]) for r, c in ((0, 0), (0, 1), (1, 0), (1, 1)))[m
+[31m-    axIn, axRel = fig.add_subplot(gs[0, 2]), fig.add_subplot(gs[1, 2])[m
+[31m-    title = fig.suptitle('', fontsize=12, fontweight='bold')[m
+[31m-    for ax, name in ((axP1, 'Planetary stage 1\nsun · planets on C1 (= o1, wheel) · ring R1 driven by Q'),[m
+[31m-                     (axP2, 'Planetary stage 2\nsun · planets on C2 (= o2, blades) · R2 fixed'),[m
+[31m-                     (axC1, f'Cycloid stage 1\neccentric · disc ({zc} lobes) → flange o1 · pin ring 1 driven by Q'),[m
+[31m-                     (axC2, f'Cycloid stage 2\neccentric (+180°) · disc → flange o2 · pin ring 2 fixed')):[m
+[31m-        ax.set_aspect('equal'); ax.axis('off'); ax.set_title(name, fontsize=9)[m
+[31m-        ax.set_xlim(-30, 30); ax.set_ylim(-30, 30)[m
+[31m-    for ax in (axP1, axC1):[m
+[31m-        ax.set_xlim(-30, 78)[m
+[31m-[m
+[31m-    col = dict(sun='#d98c1f', planet='#4a7fb5', ring='#7a7a7a', ringd='#555', q='#8e5ab5', o1='#2a9d55', o2='#d1495b', disc='#4a7fb5', ecc='#d98c1f')[m
+[31m-    rc = NR / 2 * M[m
+[31m-    alphas = np.array([0, TAU / 3, 2 * TAU / 3]) + np.pi / 2[m
+[31m-[m
+[31m-    # initial tooth phases so the teeth interleave (exact: the invariants hold under the kinematics above)[m
+[31m-    phi_s0 = 0.0[m
+[31m-    phi_p0 = np.array([mesh_phase_external(NS, phi_s0, al, NP) for al in alphas])[m
+[31m-    phi_r0 = ring_phase_for_planet(NR, alphas[0], NP, phi_p0[0])[m
+[31m-    q_center = np.array([(NR1E + NQ) / 2 * M + 0.0, 0.0])[m
+[31m-    phi_r1e0 = 0.0[m
+[31m-    phi_q0 = mesh_phase_external(NR1E, phi_r1e0, 0.0, NQ)[m
+[31m-[m
+[31m-    sun_xy, pl_xy = gear_outline(NS), gear_outline(NP)[m
+[31m-    ring_xy, ring_ext_xy, q_xy = gear_outline(NR, internal=True), gear_outline(NR1E), gear_outline(NQ)[m
+[31m-[m
+[31m-    def poly(ax, xy, **kw):[m
+[31m-        p = Polygon(xy, closed=True, **kw); ax.add_patch(p); return p[m
+[31m-[m
+[31m-    # planetary artists[m
+[31m-    art = {}[m
+[31m-    for ax, st in ((axP1, 1), (axP2, 2)):[m
+[31m-        if st == 1:[m
+[31m-            art['r1e'] = poly(ax, ring_ext_xy, fc='#e8e8e8', ec=col['ring'], lw=0.8)[m
+[31m-            art['q'] = poly(ax, q_xy + q_center, fc='#efe3f6', ec=col['q'], lw=0.8)[m
+[31m-            art['qmark'], = ax.plot([], [], color=col['q'], lw=2)[m
+[31m-            ax.text(q_center[0], -31, 'Q (servo)', ha='center', color=col['q'])[m
+[31m-        art[f'ring{st}'] = poly(ax, ring_xy, fc='white' if st == 1 else '#f2f2f2', ec=col['ring'], lw=0.8, hatch=None if st == 1 else '////')[m
+[31m-        art[f'sun{st}'] = poly(ax, sun_xy, fc='#fbe5c8', ec=col['sun'], lw=0.8, zorder=3)[m
+[31m-        art[f'pl{st}'] = [poly(ax, pl_xy, fc='#dce8f5', ec=col['planet'], lw=0.8, alpha=0.9, zorder=3) for _ in range(3)][m
+[31m-        art[f'car{st}'], = ax.plot([], [], color=col['o1' if st == 1 else 'o2'], lw=2.5, marker='o', ms=5, zorder=5)[m
+[31m-        art[f'rmark{st}'], = ax.plot([], [], color=col['ringd'], lw=2)[m
+[31m-        art[f'smark{st}'], = ax.plot([], [], color=col['sun'], lw=2, zorder=4)[m
+[31m-[m
+[31m-    # cycloid artists[m
+[31m-    hole_r, opin_r, Rw, nw = 2.0 + E, 2.0, 9.0, 6[m
+[31m-    ring_pin_ext = gear_outline(NR1E)                  # external teeth on pin ring 1 -> Q[m
+[31m-    for ax, st in ((axC1, 1), (axC2, 2)):[m
+[31m-        if st == 1:[m
+[31m-            art['c_r1e'] = poly(ax, ring_pin_ext, fc='#e8e8e8', ec=col['ring'], lw=0.8)[m
+[31m-            art['c_q'] = poly(ax, q_xy + q_center, fc='#efe3f6', ec=col['q'], lw=0.8)[m
+[31m-            art['c_qmark'], = ax.plot([], [], color=col['q'], lw=2)[m
+[31m-            ax.text(q_center[0], -31, 'Q (servo)', ha='center', color=col['q'])[m
+[31m-        ax.add_patch(Circle((0, 0), Rpin + Rr + 1.5, fc='white' if st == 1 else '#f2f2f2', ec=col['ring'], lw=0.8, hatch=None if st == 1 else '////'))[m
+[31m-        art[f'c_pins{st}'] = [ax.add_patch(Circle((0, 0), Rr, fc='#bbbbbb', ec='#555', lw=0.6)) for _ in range(zp)][m
+[31m-        art[f'c_disc{st}'] = poly(ax, prof, fc='#dce8f5', ec=col['disc'], lw=0.8, alpha=0.95)[m
+[31m-        art[f'c_holes{st}'] = [ax.add_patch(Circle((0, 0), hole_r, fc='white', ec=col['disc'], lw=0.6)) for _ in range(nw)][m
+[31m-        art[f'c_opins{st}'] = [ax.add_patch(Circle((0, 0), opin_r, fc=col['o1' if st == 1 else 'o2'], ec='k', lw=0.4)) for _ in range(nw)][m
+[31m-        art[f'c_ecc{st}'] = ax.add_patch(Circle((0, 0), 4.0, fc='#fbe5c8', ec=col['ecc'], lw=0.8))[m
+[31m-        art[f'c_shaft{st}'] = ax.add_patch(Circle((0, 0), 1.6, fc=col['ecc'], ec='k', lw=0.4))[m
+[31m-        art[f'c_flange{st}'], = ax.plot([], [], color=col['o1' if st == 1 else 'o2'], lw=2.5)[m
+[31m-        art[f'c_rmark{st}'], = ax.plot([], [], color=col['ringd'], lw=2)[m
+[31m-[m
+[31m-    # plots[m
+[31m-    axIn.plot(t, np.degrees(th_i1), color=col['o1'], label='locomotion input i1 = wheel o1 (deg)')[m
+[31m-    axIn.plot(t, np.degrees(th_i2), color=col['q'], label='servo input i2 (deg)')[m
+[31m-    axIn.set_title('Inputs (same for both transmissions)'); axIn.legend(loc='upper left', fontsize=8); axIn.grid(alpha=0.3)[m
+[31m-    axRel.plot(t, np.degrees(P['K'] * th_i2), color=col['o2'], lw=6, alpha=0.18, label='target K·i2 (each line under its result)')[m
+[31m-    axRel.plot(t, np.degrees(C['K'] * th_i2), color=col['disc'], lw=6, alpha=0.18)[m
+[31m-    axRel.plot(t, np.degrees(rel_p), color=col['o2'], label=f'planetary  o2 − o1   (K = {P["K"]:.3f})')[m
+[31m-    axRel.plot(t, np.degrees(rel_c), color=col['disc'], ls='--', label=f'cycloid    o2 − o1   (K = {C["K"]:.3f})')[m
+[31m-    axRel.set_title('Blade opening = relative output angle o2 − o1'); axRel.set_xlabel('time (s, slowed down)')[m
+[31m-    axRel.set_ylabel('deg'); axRel.legend(loc='upper left', fontsize=8); axRel.grid(alpha=0.3)[m
+[31m-    cur1 = axIn.axvline(0, color='k', lw=0.8); cur2 = axRel.axvline(0, color='k', lw=0.8)[m
+[31m-[m
+[31m-    def place(patch, base, angle, offset=(0, 0)):[m
+[31m-        patch.set_xy(base @ rot(angle).T + np.asarray(offset))[m
+[31m-[m
+[31m-    def frame(k):[m
+[31m-        title.set_text(f't = {t[k]:4.1f} s   ·   {phase[k]}')[m
+[31m-        # planetary[m
+[31m-        place(art['r1e'], ring_ext_xy, phi_r1e0 + P['r1'][k])[m
+[31m-        place(art['q'], q_xy, phi_q0 + P['q'][k], q_center)[m
+[31m-        qa = phi_q0 + P['q'][k]; art['qmark'].set_data([q_center[0], q_center[0] + 20 * np.cos(qa)], [0, 20 * np.sin(qa)])[m
+[31m-        for st, carrier, planets, ringang in ((1, P['c1'][k], P['p1'][k], P['r1'][k]), (2, P['c2'][k], P['p2'][k], 0.0)):[m
+[31m-            place(art[f'ring{st}'], ring_xy, phi_r0 + ringang)[m
+[31m-            place(art[f'sun{st}'], sun_xy, phi_s0 + P['s'][k])[m
+[31m-            centers = [][m
+[31m-            for j, al in enumerate(alphas):[m
+[31m-                cxy = (NS + NP) / 2 * M * np.array([np.cos(al + carrier), np.sin(al + carrier)])[m
+[31m-                centers.append(cxy)[m
+[31m-                place(art[f'pl{st}'][j], pl_xy, phi_p0[j] + planets, cxy)[m
+[31m-            cx = sum(([0.0, c[0], np.nan] for c in centers), []); cy = sum(([0.0, c[1], np.nan] for c in centers), [])[m
+[31m-            art[f'car{st}'].set_data(c
