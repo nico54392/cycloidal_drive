@@ -9,15 +9,11 @@ Each cycloid stage:  (disc - E) = (zp / zc) * (ring - E),   hub = disc
     stage 2:  o2 - E = k (0 - E)  (ring 2 fixed)  ->  o2 = -E / zc
     so        o2 - o1 = -k * R1            the blade opening only follows the servo
 
-Joints it expects (revolute, rename yours or edit JOINTS below). All angles are 0 at the as-built position, so
-build the joints with the parts where the script put them (stage 2 already turned 180 deg).
-    Ring 1 to Shaft      ring 1 about the centre axis               R1
-    Sleeve to Shaft      eccentric sleeve about the centre axis     E
-    Disk to Sleeve       disc 1 on cam 1                            o1 - E
-    Hub 1 to Shaft       hub 1 about the centre axis                o1
-    Disk 2 to Sleeve     disc 2 on cam 2                            o2 - E
-    Hub 2 to Shaft       hub 2 about the centre axis                o2
-Ring 2 and the main shaft stay grounded / rigid.
+Joints: JOINTS below lists each revolute joint by its browser name as (moving part, part it's measured from).
+Each joint gets set to angle(moving) - angle(reference), so joints can hang off the ground, a ring or the sleeve.
+Part angles: R1 ring 1, R2 ring 2 (fixed, 0), E sleeve, O1 hub 1 = disc 1, O2 hub 2 = disc 2, G ground/shaft (0).
+All angles are 0 at the as-built position, so build the joints with the parts where the script put them
+(stage 2 already turned 180 deg). Ring 2 and the main shaft stay grounded / rigid.
 
 Fusion picks each joint's positive direction from how it was made, so if a part turns the wrong way (lobes cut
 into pins, output pins drift in their holes), flip its sign in SIGN and run again. It puts every joint back to 0
@@ -36,16 +32,15 @@ import adsk.fusion
 # ------------------------------------------------------------------ settings (edit these)
 ZP = 11                 # ring pins per stage (same in both stages, that's what makes it decouple)
 NQ, NR1E = 50, 50       # servo gear Q and ring 1 external teeth
-JOINTS = {              # role -> joint name in your browser
-    'R1': 'Ring 1 to Shaft',
-    'E':  'Sleeve to Shaft',
-    'D1': 'Disk to Sleeve',
-    'O1': 'Hub 1 to Shaft',
-    'D2': 'Disk 2 to Sleeve',
-    'O2': 'Hub 2 to Shaft',
+JOINTS = {              # joint name in your browser: (moving part, part it's measured from)
+    'Ring 1 to Shaft':  ('R1', 'G'),
+    'Sleeve to Ring 1': ('E',  'R1'),
+    'Disk to Sleeve':   ('O1', 'E'),
+    'Hub 1 to Ring':    ('O1', 'R1'),
+    'Disk 2 to Sleeve': ('O2', 'E'),
+    'Hub 2 to Ring 2':  ('O2', 'R2'),
 }
-SIGN = {'R1': 1, 'E': 1, 'D1': 1, 'O1': 1, 'D2': 1, 'O2': 1}   # flip any to -1 if that part turns the wrong way
-OPTIONAL = {'R1'}       # without a Ring 1 joint the servo stays at 0 and only the motor side plays
+SIGN = {name: 1 for name in JOINTS}   # flip any to -1 if that part turns the wrong way, e.g. SIGN['Hub 1 to Ring'] = -1
 
 DURATION = 14.0         # seconds of playback
 FPS = 30
@@ -79,17 +74,17 @@ def angles(i1, i2):
     e = ZP * r1 - zc * o1
     o2 = -e / zc
     assert abs((o1 - e) - k * (r1 - e)) < 1e-9 and abs((o2 - e) - k * (0 - e)) < 1e-9
-    return {'R1': r1, 'E': e, 'D1': o1 - e, 'O1': o1, 'D2': o2 - e, 'O2': o2}
+    return {'G': 0.0, 'R1': r1, 'R2': 0.0, 'E': e, 'O1': o1, 'O2': o2}
 
 
 def find_joints(root):
     found = {}
     pools = [root.joints, root.asBuiltJoints]
-    for role, name in JOINTS.items():
+    for name in JOINTS:
         for pool in pools:
             j = pool.itemByName(name)
             if j:
-                found[role] = j
+                found[name] = j
                 break
     return found
 
@@ -105,7 +100,7 @@ def run(context):
             return
         root = design.rootComponent
         js = find_joints(root)
-        missing = [JOINTS[r] for r in JOINTS if r not in js and r not in OPTIONAL]
+        missing = [n for n in JOINTS if n not in js]
         if missing:
             names = [j.name for j in root.joints] + [j.name for j in root.asBuiltJoints]
             ui.messageBox('Missing joints: ' + ', '.join(missing) + '\n\nJoints in this design:\n' + '\n'.join(names)
@@ -117,11 +112,12 @@ def run(context):
             return
 
         def apply(a):
-            for role, j in js.items():
-                j.jointMotion.rotationValue = SIGN[role] * a[role]
+            for name, j in js.items():
+                moving, ref = JOINTS[name]
+                j.jointMotion.rotationValue = SIGN[name] * (a[moving] - a[ref])
 
         frames = int(DURATION * FPS)
-        i1s, i2s = input_profiles(frames, 'R1' in js)
+        i1s, i2s = input_profiles(frames, True)
         t0 = time.time()
         for f in range(frames + 1):
             t = f / FPS
@@ -134,8 +130,7 @@ def run(context):
         a = angles(0.0, 0.0)
         apply(a)
         app.activeViewport.refresh()
-        held = '' if 'R1' in js else '\n(No Ring 1 joint found, so the servo stayed at 0: motor side only.)'
-        ui.messageBox('Done. Blade opening o2 - o1 followed only the servo the whole time.' + held)
+        ui.messageBox('Done. Blade opening o2 - o1 followed only the servo the whole time.')
     except Exception:
         if ui:
             ui.messageBox('DriveDifferential failed:\n{}'.format(traceback.format_exc()))
