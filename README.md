@@ -48,8 +48,7 @@ For the two-stage differential, duplicate the stage and rotate the second disc a
 
 `fusion/DriveDifferential` drives the two-stage assembly from the same equations as the sim. Fusion's motion links can't do it (disc 1 depends on both the servo and the motor, and a link only ties two joints), so this script sets every joint angle each frame instead. Delete or suppress the motion links first.
 
-Joints it looks for (revolute, angles 0 at the as-built position; names editable at the top of the script):
-`Ring 1 to Shaft`, `Sleeve to Shaft`, `Disk to Sleeve`, `Hub 1 to Shaft`, `Disk 2 to Sleeve`, `Hub 2 to Shaft`. Ring 2 and the main shaft stay grounded; ring 1 needs to be unground and given its revolute joint. If a part turns the wrong way, flip its entry in `SIGN`.
+Joints are listed in `JOINTS` at the top as `name: (moving part, part it's measured from)`, so they can hang off the ground, a ring or the sleeve; each is set to angle(moving) - angle(reference). The defaults match this set: `Ring 1 to Shaft`, `Sleeve to Ring 1`, `Disk to Sleeve`, `Hub 1 to Ring`, `Disk 2 to Sleeve`, `Hub 2 to Ring 2`. Angles are 0 at the as-built position. Ring 2 and the main shaft stay grounded. If a part turns the wrong way, set its `SIGN` entry to -1.
 
 Why it decouples: with the shared eccentric E and the same pin count in both stages, `o1 - E = k (R1 - E)` and `o2 - E = -k E` (k = zp/zc), so `o2 - o1 = -k R1`: the blades only follow the servo.
 
