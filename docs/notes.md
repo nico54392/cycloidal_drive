@@ -90,12 +90,31 @@ Gotchas we hit:
 - Two copies of the same part from different linked files: make sure each joint and link points at the visible one.
 - Contact sets are kinematic only (no forces) and jittery with 11 pins; FEA wants zero clearance, motion wants a gap.
 
+## Planned: belt drive on ring 1 (not built yet)
+
+Ring 1 gets driven by a GT2 timing belt from its own motor instead of the Q gear. Plan, to pick up later:
+
+- Cut GT2 teeth (2 mm pitch) straight onto ring 1's housing, with a flange each side. At the current size (pins end at R 21 mm) that needs about 80 teeth: pitch diameter 50.9 mm, roughly 3.7 mm of wall under the teeth. 70T leaves almost no wall.
+- Motor pulley: bought GT2 20T (McMaster has models you can insert into Fusion). Stepper for the relative motion, NEMA 14 or 17.
+- Belt: pick a stock closed-loop length, then set the centre distance from L = 2C + pi (D1 + D2)/2 + (D1 - D2)^2 / (4C). Slotted motor mount for tension.
+- A belt doesn't reverse direction like the Q gear did: R1 = +(N_motor / N_ring) * motor, so K = (z_p/z_c)(N_motor/N_ring) = 1.1 x 20/80 = 0.275. About 3.6:1 on the relative output, ~0.5 deg per full step with a 1.8 deg stepper.
+- Script idea: a `cyc_belt_T` parameter in CycloidStage that cuts the teeth and flanges on ring 1, checks the wall under the teeth, and sketches the motor pulley at the right centre distance for a given belt length.
+
+Cover and miniaturising:
+
+- Two-piece clamshell split across the axis, bolted through. Ring 2 part of / bolted into the housing, ring 1 on a thin bearing (printed bushing first try), window for the belt, covers carry the main shaft and hub 2 bearings.
+- Shrink it through the `cyc_*` parameters. Steel dowel pins (2 or 3 mm) for ring and output pins, print only discs, rings and hubs. MR-series bearings (MR63, MR85, 683...). Printed floor is roughly R 12-15 mm with 2 mm dowels and e 0.6-0.8 mm; keep walls and pin gaps at 1 mm or more.
+- Re-run `--forces` / `--hand-calc` at the new size with the real motor torque.
+
+Other use: as a 2-DOF precision joint, put motor A on the eccentric (both outputs together, z_c reduction) and motor B on ring 1 (difference between outputs, about 1:1, so it needs its own reduction, e.g. the belt). Precision would also mean near-zero clearance and preloaded bearings.
+
 ## Next
 
 - Add the CAD (Fusion .f3d/.f3z exports, plus STEP/STL for printing) under `cad/`.
 - Connector piece on hub 2 so the relative motion o2 - o1 (the blade opening) can be used.
 - Pick disc material / stall strategy from the force numbers above, then print and test.
 - One Fusion nonlinear static run at the worst angle to check the force model.
+- Belt drive, cover and miniaturised version (section above).
 
 ## Prior art (quick search, not a patent search)
 
@@ -103,5 +122,7 @@ Gotchas we hit:
 - Two-stage "differential" cycloid reducers (ITRI US9005065, Blagojevic et al. 2011): stages compounded for a high ratio, one input and one output.
 - US10670119 (pure rolling cycloids) mentions that the outputs of a differential cycloid pair "might be harvested independently".
 - 2-DOF robot joints that pool two motors usually use bevel, spur or cable differentials.
+
+How to search properly: Google Patents / Espacenet / Lens, by CPC class plus keywords, then follow citations, and read claims not abstracts. Classes: F16H 1/32 (cycloid / orbital gearing), F16H 48 (differentials), B25J 9/102 (robot reduction gears), B25J 17/0258 (2-DOF wrist joints). If filing is ever on the table, talk to UPM's tech transfer office before publishing.
 
 Nothing found with this exact layout (shared eccentric, servo-driven pin ring, fixed second ring, decoupled relative output for a reconfigurable wheel), but that's a few searches, not a proper patent search.
