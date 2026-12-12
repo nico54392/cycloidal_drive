@@ -38,11 +38,14 @@ It builds, as separate components:
 - cycloid disc: real profile, centre bore, output holes, offset by e
 - ring: housing with the ring pins joined into it, one grounded body
 - output hub with the output pins joined to it, reaching down through the disc holes
-- input shaft with the eccentric cam joined to it, sitting in the disc bore
+- main shaft, plain, through everything
+- eccentric sleeve riding on the main shaft, with the cam in the disc bore. It runs on past the hub by `cyc_ecc_ext` so it can drive the next stage, and with `cyc_cam2 = 1` it carries that stage's cam (180 deg round) at the far end
 
 Sizes are user parameters (`cyc_*`, Modify > Change Parameters). Edit them and run the script again: it deletes and rebuilds only the components it made, nothing else in the design. It refuses to build if the geometry doesn't work (K1 >= 1, pins overlapping, holes into the bore, shaft out of the cam...).
 
-For the two-stage differential, duplicate the stage and rotate the second disc and cam 180 deg about the shaft.
+Every part is its own component: activate it and edit its sketches and features like any Fusion part. Re-running the script throws those edits away unless the component's name contains `(keep)`; then the script leaves it alone and doesn't rebuild it.
+
+For the two-stage differential, the sleeve's second cam is already 180 deg round; copy the disc, ring and hub up onto it and rotate the disc 180 deg.
 
 ## CAD layouts
 
