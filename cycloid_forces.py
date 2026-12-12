@@ -26,6 +26,7 @@ Usage
     python cycloid_forces.py                     # defaults: 11 pins, R 19, e 1, PA12 disc on steel pins
     python cycloid_forces.py --clear 0 --disc-E 200 --disc-nu 0.3
     python cycloidal_drive_sim.py --forces       # same thing from the sim, with its geometry arguments
+    python cycloid_forces.py --hand-calc         # show-work printout of the plastic-disc failure checks
 """
 import argparse
 import numpy as np
@@ -250,6 +251,114 @@ def plot(g, T, th, out, path=None):
         plt.show()
 
 
+def hand_calc(g, T, th, out, Y, Y_src, bore):
+    """Show-work printout of the plastic-disc failure checks, numbers substituted, worst case over the turn.
+    Elastic Hertz only: past first yield the numbers are no longer real stresses, they just say it yields."""
+    R, Rr, e, zp, b = g['R'], g['Rr'], g['e'], g['zp'], g['b']
+    zc, K1 = zp - 1, e * zp / R
+    E_d, nu_d, E_p, nu_p = g['E_d'], g['nu_d'], g['E_p'], g['nu_p']
+    Tn = T * 1e3
+    L = []
+    w = L.append
+    def verdict(S):
+        return 'OK' if S >= 1.0 else 'FAILS (yields)'
+
+    w('HAND CALC: plastic disc, one cycloid stage at stall')
+    w('=' * 72)
+    w(f'Output torque T = {T:g} N*m = {Tn:.0f} N*mm')
+    w(f'Ring pins z_p = {zp}, disc lobes z_c = {zc}, pin circle R = {R:g} mm, pin radius r_p = {Rr:g} mm, e = {e:g} mm')
+    w(f'Disc thickness b = {b:g} mm, clearance (elastic case) c = {g["clear"]:g} mm')
+    w(f'Disc E_d = {E_d:.0f} MPa, nu_d = {nu_d}; pins E_p = {E_p:.0f} MPa, nu_p = {nu_p}')
+    w(f'Disc strength Y = {Y:g} MPa ({Y_src})')
+    w('')
+
+    # 1. ring pin force
+    F_classic = 4 * Tn / (K1 * zc * R)
+    iel = max(range(len(th)), key=lambda i: np.max(out['elastic'][i]['p']))
+    rel = out['elastic'][iel]
+    k = int(np.argmax(rel['p']))
+    irg = max(range(len(th)), key=lambda i: np.max(out['rigid'][i]['p']))
+    rrg = out['rigid'][irg]
+    kr = int(np.argmax(rrg['p']))
+    w('1. Ring pin force')
+    w(f'   K1 = e z_p / R = {e:g} x {zp} / {R:g} = {K1:.3f}')
+    w(f'   rigid, textbook: F_max = 4T / (K1 z_c R) = 4 x {Tn:.0f} / ({K1:.3f} x {zc} x {R:g}) = {F_classic:.1f} N')
+    Fr = max(np.max(r['F']) for r in out['rigid'])
+    Fe = max(np.max(r['F']) for r in out['elastic'])
+    nr = [r['n_contact'] for r in out['rigid']]
+    ne = [r['n_contact'] for r in out['elastic']]
+    w(f'   rigid, from the pins (sum F_i l_i = T, F_i ~ l_i): peak {Fr:.1f} N over the turn, {min(nr)}-{max(nr)} pins loaded')
+    w(f'   elastic, {g["clear"]:g} mm clearance: peak {Fe:.1f} N over the turn, {min(ne)}-{max(ne)} pins loaded')
+    w('   (the Hertz checks below use the pin and angle with the highest contact pressure, which is not always')
+    w('    the highest force, because the disc curvature changes along the lobe)')
+    w('')
+
+    # 2. Hertz at the ring pin
+    Es = 1 / ((1 - nu_d ** 2) / E_d + (1 - nu_p ** 2) / E_p)
+    def hertz_block(label, F, rho, convex):
+        inv = 1 / Rr + (1 / rho if convex else -1 / rho)
+        Rs = 1 / inv
+        p0 = np.sqrt(F * Es / (np.pi * b * Rs))
+        a = np.sqrt(4 * F * Rs / (np.pi * b * Es))
+        py = 1.67 * Y
+        S = py / p0
+        sign = '+' if convex else '-'
+        w(f'   {label}: F = {F:.1f} N, disc radius of curvature rho = {rho:.2f} mm ({"convex" if convex else "concave"})')
+        w(f'     1/R* = 1/r_p {sign} 1/rho = 1/{Rr:g} {sign} 1/{rho:.2f}  ->  R* = {Rs:.3f} mm')
+        w(f'     p0 = sqrt(F E* / (pi b R*)) = sqrt({F:.1f} x {Es:.0f} / (pi x {b:g} x {Rs:.3f})) = {p0:.1f} MPa')
+        w(f'     a  = sqrt(4 F R* / (pi b E*)) = {a:.3f} mm (contact half-width)')
+        w(f'     tau_max = 0.30 p0 = {0.30 * p0:.1f} MPa, at depth 0.78 a = {0.78 * a:.3f} mm below the disc surface')
+        w(f'     first yield (Tresca): 0.30 p0 = Y/2  ->  p0,y = 1.67 Y = {py:.1f} MPa')
+        w(f'     S = p0,y / p0 = {py:.1f} / {p0:.1f} = {S:.2f}   {verdict(S)}')
+        return S
+    w('2. Contact stress, disc vs ring pin (Hertz line contact, Johnson, Contact Mechanics ch. 4)')
+    w(f'   E* = 1 / ((1 - nu_d^2)/E_d + (1 - nu_p^2)/E_p) = 1 / ((1 - {nu_d}^2)/{E_d:.0f} + (1 - {nu_p}^2)/{E_p:.0f}) = {Es:.0f} MPa')
+    S_rg = hertz_block(f'rigid, pin {kr + 1} at eccentric {np.degrees(th[irg]):.0f} deg', rrg['F'][kr], rrg['rho'][kr], rrg['convex'][kr])
+    S_el = hertz_block(f'elastic, pin {k + 1} at eccentric {np.degrees(th[iel]):.0f} deg', rel['F'][k], rel['rho'][k], rel['convex'][k])
+    w('')
+
+    # 3. output pin in its hole
+    rw, Rw, nw = g['rw'], g['Rw'], g['nw']
+    Q_classic = 4 * Tn / (nw * Rw)
+    Q = max(np.max(r['Q']) for r in out['rigid'])
+    Rs_w = 1 / (1 / rw - 1 / (rw + e))
+    p0w = np.sqrt(Q * Es / (np.pi * b * Rs_w))
+    S_w = 1.67 * Y / p0w
+    pproj = Q / (2 * rw * b)
+    S_wp = Y / pproj
+    w('3. Output pin in its disc hole (hole radius r_w + e)')
+    w(f'   Q_max = 4T / (z_w R_w) = 4 x {Tn:.0f} / ({nw} x {Rw:g}) = {Q_classic:.1f} N   (from the pins: {Q:.1f} N)')
+    w(f'   conformal: 1/R* = 1/r_w - 1/(r_w + e) = 1/{rw:g} - 1/{rw + e:g}  ->  R* = {Rs_w:.2f} mm')
+    w(f'   p0 = sqrt(Q E* / (pi b R*)) = sqrt({Q:.1f} x {Es:.0f} / (pi x {b:g} x {Rs_w:.2f})) = {p0w:.1f} MPa')
+    w(f'   S = 1.67 Y / p0 = {1.67 * Y:.1f} / {p0w:.1f} = {S_w:.2f}   {verdict(S_w)}')
+    w(f'   projected bearing pressure Q / (2 r_w b) = {Q:.1f} / ({2 * rw:g} x {b:g}) = {pproj:.1f} MPa, '
+      f'S = Y / p = {S_wp:.2f}   {verdict(S_wp)}')
+    w('')
+
+    # 4. eccentric bearing seat in the disc
+    Fb = max(r['Fb'] for r in out['elastic'])
+    pb = Fb / (2 * bore * b)
+    S_b = Y / pb
+    w('4. Disc bore on the eccentric bearing (projected pressure on the bore)')
+    w(f'   F_b,max = {Fb:.0f} N (vector sum of all pin forces, elastic case)')
+    w(f'   p = F_b / (D b) = {Fb:.0f} / ({2 * bore:g} x {b:g}) = {pb:.1f} MPa, S = Y / p = {S_b:.2f}   {verdict(S_b)}')
+    w('')
+
+    checks = [('ring pin contact (rigid)', S_rg), ('ring pin contact (elastic)', S_el),
+              ('output pin contact', S_w), ('output hole bearing', S_wp), ('bore bearing', S_b)]
+    worst = min(checks, key=lambda c: c[1])
+    w('Summary')
+    for name, S in checks:
+        w(f'   {name:28s} S = {S:5.2f}  {verdict(S)}')
+    w(f'   governs: {worst[0]}. To pass, p0 has to drop by {max(0, 1 - worst[1]):.0%} or more '
+      f'(p0 ~ sqrt(F / b), so ~{1 / max(worst[1], 1e-9) ** 2:.1f}x the width at the same force).')
+    w('')
+    w('Not in this: creep and long-term allowables (lower than the short-term datasheet value), temperature, '
+      'friction heating, moisture (PA12 absorbs a little), fatigue, profile errors. Datasheet tensile strength '
+      'is used as Y; printed parts vary with build direction and print profile.')
+    return '\n'.join(L)
+
+
 def add_args(p):
     p.add_argument('--torque', type=float, default=7.65, help='output flange torque of the stage, N*m (7.65 = stall case)')
     p.add_argument('--width', type=float, default=8.0, help='disc thickness = contact length, mm')
@@ -259,11 +368,19 @@ def add_args(p):
     p.add_argument('--pin-E', type=float, default=200.0, help="pin Young's modulus, GPa (steel dowels)")
     p.add_argument('--pin-nu', type=float, default=0.3, help="pin Poisson's ratio")
     p.add_argument('--forces-png', help='save the force figure to this PNG instead of opening a window')
+    p.add_argument('--hand-calc', action='store_true', help='print the plastic-disc failure hand calc (no plot)')
+    p.add_argument('--yield', dest='yield_mpa', type=float, default=48.0,
+                   help='disc strength used as yield, MPa (48 = HP MJF PA12 tensile strength, max load)')
 
 
-def run(a, R, Rr, e, zp, Rw, rw, nw):
+def run(a, R, Rr, e, zp, Rw, rw, nw, bore=4.0):
     g = build(R, Rr, e, zp, a.width, a.clear, a.disc_E * 1e3, a.disc_nu, a.pin_E * 1e3, a.pin_nu, Rw, rw, nw)
     th, out = sweep(g, a.torque)
+    if a.hand_calc:
+        src = ('HP MJF PA12 datasheet, tensile strength at max load, XY and Z' if a.yield_mpa == 48.0
+               else 'set with --yield')
+        print(hand_calc(g, a.torque, th, out, a.yield_mpa, src, bore))
+        return
     print(report(g, a.torque, th, out))
     plot(g, a.torque, th, out, a.forces_png)
 
@@ -277,6 +394,7 @@ if __name__ == '__main__':
     p.add_argument('--output-pins', type=int, default=6)
     p.add_argument('--output-pin-radius', type=float, default=2.0)
     p.add_argument('--output-pin-circle', type=float, default=9.0)
+    p.add_argument('--bore', type=float, default=4.0, help='disc bore radius (eccentric bearing seat), mm')
     add_args(p)
     a = p.parse_args()
-    run(a, a.pin_circle, a.pin_radius, a.ecc, a.zp, a.output_pin_circle, a.output_pin_radius, a.output_pins)
+    run(a, a.pin_circle, a.pin_radius, a.ecc, a.zp, a.output_pin_circle, a.output_pin_radius, a.output_pins, a.bore)

@@ -2,6 +2,8 @@
 
 Cycloid version of the RobCib wheg differential: a sim that runs it next to the original two-stage planetary, a Fusion 360 script that builds one cycloid stage, and DXF layouts.
 
+Project notes (equations, numbers so far, Fusion workflow, gotchas, next steps, prior art): [docs/notes.md](docs/notes.md)
+
 ## Sim
 
 ```
@@ -19,6 +21,13 @@ python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 python cycloidal_drive_sim.py --forces                 # window with the force plot + a table in the terminal
 python cycloidal_drive_sim.py --forces --forces-png f.png
 python cycloid_forces.py --torque 3 --clear 0.05       # same thing standalone
+```
+
+`--hand-calc` prints the plastic-disc failure checks step by step with the numbers filled in: ring pin force (textbook and from the model), Hertz contact at the worst pin (p0, contact width, subsurface shear 0.30 p0, first yield at p0 = 1.67 Y), output pin in its hole (conformal Hertz and projected bearing pressure), and the disc bore on the eccentric bearing, each with a safety factor. Y defaults to 48 MPa (HP MJF PA12 tensile strength); set your own with `--yield`.
+
+```
+python cycloidal_drive_sim.py --hand-calc
+python cycloidal_drive_sim.py --hand-calc --width 16 --yield 45
 ```
 
 For one stage over a full eccentric turn: every ring pin force, Hertz contact pressure at each pin (using the disc's local curvature), output pin forces, eccentric bearing load and input torque. Two models side by side:
