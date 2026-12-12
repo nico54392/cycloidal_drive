@@ -13,6 +13,21 @@ python cycloidal_drive_sim.py --dxf stage.dxf  # 2D layout of one stage (mm), th
 python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 ```
 
+## Contact forces
+
+```
+python cycloidal_drive_sim.py --forces                 # window with the force plot + a table in the terminal
+python cycloidal_drive_sim.py --forces --forces-png f.png
+python cycloid_forces.py --torque 3 --clear 0.05       # same thing standalone
+```
+
+For one stage over a full eccentric turn: every ring pin force, Hertz contact pressure at each pin (using the disc's local curvature), output pin forces, eccentric bearing load and input torque. Two models side by side:
+
+- **rigid**: the classic textbook distribution (Malhotra & Parameswaran 1983, Blanche & Yang 1989, Gorla 2008, Sensinger 2010). Perfect profile, no clearance, load shared by lever arm. Self-checks: peak matches 4T/(K1 z_c R) and input torque comes out T/z_c.
+- **elastic**: loaded tooth contact analysis like Li et al. (Machines 2022). Real clearance (`--clear`, same as `cyc_pclear`), nonlinear Hertz line-contact stiffness per pin, solves the disc rotation that carries the torque. Fewer pins share the load, so the peak goes up.
+
+Defaults: 7.65 N*m on the output flange (stall case), 8 mm disc, PA12 disc (`--disc-E 1.8` GPa) on steel pins. Frictionless and quasi-static, no bearing/housing stiffness or disc bending. It's a first estimate; FEA at the worst angle checks it.
+
 `--help` lists everything (pin circle, pin radius, eccentricity, bore, output pins...). It checks pin contact and the planet mesh as it runs.
 
 ## Fusion 360

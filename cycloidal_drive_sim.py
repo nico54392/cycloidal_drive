@@ -35,6 +35,8 @@ Usage
     python cycloidal_drive_sim.py --save --gif     # MP4 and a GIF
     python cycloidal_drive_sim.py --speed 3          # play the whole run 3x faster
     python cycloidal_drive_sim.py --dxf stage.dxf    # 2D layout of one cycloid stage for CAD (mm), then exits
+    python cycloidal_drive_sim.py --forces           # pin / bearing contact forces and Hertz stress for one stage
+    python cycloidal_drive_sim.py --forces --torque 3 --clear 0.05 --disc-E 200 --disc-nu 0.3   # steel disc
     python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 
 Speeds in the animation are slowed down so the motion is visible; every ratio is the real one.
@@ -42,6 +44,7 @@ Needs numpy and matplotlib (ffmpeg for MP4, pillow for GIF).
 """
 import argparse
 import numpy as np
+import cycloid_forces
 import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon, Circle
@@ -75,6 +78,8 @@ def parse():
     p.add_argument('--save', action='store_true', help='write a video file instead of opening a window')
     p.add_argument('--out', default='cycloidal_drive.mp4', help='video file name (with --save)')
     p.add_argument('--gif', action='store_true', help='with --save: also write a GIF')
+    p.add_argument('--forces', action='store_true', help='contact force estimate for one cycloid stage (see cycloid_forces.py), then exit')
+    cycloid_forces.add_args(p)
     return p.parse_args()
 
 
@@ -219,6 +224,9 @@ def main():
     hole_r = a.output_pin_radius + E
     if a.output_pin_circle - hole_r < a.bore + 1.0:
         raise SystemExit('Output holes cut into the centre bore: raise --output-pin-circle or lower --bore')
+    if a.forces:
+        cycloid_forces.run(a, Rpin, Rr, E, zp, a.output_pin_circle, a.output_pin_radius, a.output_pins)
+        return
     if a.dxf:
         write_dxf(a.dxf, Rpin, Rr, E, zp, a.bore, a.output_pin_circle, a.output_pin_radius, a.output_pins)
         print(f'saved {a.dxf}  (mm; ring centre at origin, disc centre at (+{E}, 0); layers: DISC_PROFILE, DISC_BORE, DISC_OUTPUT_HOLES, OUTPUT_PINS, RING_PINS, HOUSING, *_REF)')
