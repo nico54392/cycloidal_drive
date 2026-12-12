@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion360",
+	"type": "script",
+	"author": "Nico Ramos",
+	"description": {
+		"": "Builds one cycloid drive stage (disc, ring pins, housing, output pins) from cyc_* user parameters"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}

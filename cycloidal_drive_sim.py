@@ -30,10 +30,12 @@ What the script does
     3. Animates both side by side with the relative output angle o2 - o1 plotted against K * servo angle.
 
 Usage
-    python wheg_differential_sim.py                  # writes wheg_differential.mp4
-    python wheg_differential_sim.py --gif            # also writes a GIF
-    python wheg_differential_sim.py --show           # interactive window instead of a file
-    python wheg_differential_sim.py --zp 15 --ecc 0.8
+    python cycloidal_drive_sim.py                  # opens a window with the animation (loops)
+    python cycloidal_drive_sim.py --save           # writes cycloidal_drive.mp4 instead
+    python cycloidal_drive_sim.py --save --gif     # MP4 and a GIF
+    python cycloidal_drive_sim.py --speed 3          # play the whole run 3x faster
+    python cycloidal_drive_sim.py --dxf stage.dxf    # 2D layout of one cycloid stage for CAD (mm), then exits
+    python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 
 Speeds in the animation are slowed down so the motion is visible; every ratio is the real one.
 Needs numpy and matplotlib (ffmpeg for MP4, pillow for GIF).
@@ -61,12 +63,18 @@ def parse():
     p.add_argument('--pin-radius', type=float, default=2.0, help='ring pin radius, mm')
     p.add_argument('--ecc', type=float, default=1.0, help='eccentricity e, mm')
     p.add_argument('--fps', type=int, default=25)
+    p.add_argument('--speed', type=float, default=1.0, help='playback speed: 2 = twice as fast (skips frames, same motion)')
     p.add_argument('--duration', type=float, default=14.0, help='seconds of animation')
     p.add_argument('--wheel', type=float, default=0.12, help='wheel speed while driving, rev/s (animation speed, slowed down)')
     p.add_argument('--servo', type=float, default=120.0, help='servo travel to open the blades, degrees')
-    p.add_argument('--out', default='wheg_differential.mp4')
-    p.add_argument('--gif', action='store_true', help='also save a GIF')
-    p.add_argument('--show', action='store_true', help='show a window instead of saving')
+    p.add_argument('--dxf', help='write a DXF (mm) of one cycloid stage for CAD import and exit')
+    p.add_argument('--bore', type=float, default=4.0, help='disc centre bore radius (eccentric / its bearing), mm')
+    p.add_argument('--output-pins', type=int, default=6, help='number of output pins')
+    p.add_argument('--output-pin-radius', type=float, default=2.0, help='output pin radius, mm')
+    p.add_argument('--output-pin-circle', type=float, default=9.0, help='output pin circle radius, mm')
+    p.add_argument('--save', action='store_true', help='write a video file instead of opening a window')
+    p.add_argument('--out', default='cycloidal_drive.mp4', help='video file name (with --save)')
+    p.add_argument('--gif', action='store_true', help='with --save: also write a GIF')
     return p.parse_args()
 
 
@@ -167,6 +175,36 @@ def pin_contact_error(profile, R, Rr, E, N, ecc_angle, disc_rel_angle, ring_angl
     return np.max(np.abs(d))
 
 
+# ----------------------------------------------------------------------------------------------- DXF export
+def write_dxf(path, R, Rr, E, zp, bore, Rw, rop, nw, wall=1.5):
+    """Plain DXF R12 (opens in Fusion, SolidWorks, Onshape, FreeCAD, LibreCAD), millimetres, one stage at the
+    eccentric's 0° position: ring centre at the origin, disc centre at (+e, 0). Layers keep the parts apart."""
+    out = ['0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES']
+    def circle(layer, x, y, r):
+        out.extend(['0', 'CIRCLE', '8', layer, '10', f'{x:.6f}', '20', f'{y:.6f}', '30', '0', '40', f'{r:.6f}'])
+    def polyline(layer, pts):
+        out.extend(['0', 'POLYLINE', '8', layer, '66', '1', '70', '1', '10', '0', '20', '0', '30', '0'])
+        for x, y in pts:
+            out.extend(['0', 'VERTEX', '8', layer, '10', f'{x:.6f}', '20', f'{y:.6f}', '30', '0'])
+        out.extend(['0', 'SEQEND', '8', layer])
+    prof = cycloid_profile(R, Rr, E, zp, n=720) + np.array([E, 0.0])          # disc frame → ring frame
+    polyline('DISC_PROFILE', prof)
+    circle('DISC_BORE', E, 0, bore)                                            # eccentric bearing seat
+    for j in range(nw):
+        a = TAU * j / nw
+        circle('DISC_OUTPUT_HOLES', E + Rw * np.cos(a), Rw * np.sin(a), rop + E)
+        circle('OUTPUT_PINS', Rw * np.cos(a), Rw * np.sin(a), rop)
+    for j in range(zp):
+        a = TAU * j / zp
+        circle('RING_PINS', R * np.cos(a), R * np.sin(a), Rr)
+    circle('HOUSING', 0, 0, R + Rr + wall)
+    circle('PIN_CIRCLE_REF', 0, 0, R)
+    circle('ECCENTRIC_PATH_REF', 0, 0, E)
+    out.extend(['0', 'ENDSEC', '0', 'EOF'])
+    with open(path, 'w', newline='\r\n') as f:
+        f.write('\n'.join(out) + '\n')
+
+
 # ----------------------------------------------------------------------------------------------- main
 def main():
     a = parse()
@@ -178,6 +216,13 @@ def main():
     if 2 * Rr >= 2 * Rpin * np.sin(np.pi / zp):
         raise SystemExit('Pins overlap: lower --pin-radius or --zp')
 
+    hole_r = a.output_pin_radius + E
+    if a.output_pin_circle - hole_r < a.bore + 1.0:
+        raise SystemExit('Output holes cut into the centre bore: raise --output-pin-circle or lower --bore')
+    if a.dxf:
+        write_dxf(a.dxf, Rpin, Rr, E, zp, a.bore, a.output_pin_circle, a.output_pin_radius, a.output_pins)
+        print(f'saved {a.dxf}  (mm; ring centre at origin, disc centre at (+{E}, 0); layers: DISC_PROFILE, DISC_BORE, DISC_OUTPUT_HOLES, OUTPUT_PINS, RING_PINS, HOUSING, *_REF)')
+        return
     t = np.arange(0, a.duration, 1 / a.fps)
     th_i1, th_i2, phase = input_profiles(t, a.wheel, a.servo)
     P = planetary(th_i1, th_i2)
@@ -254,7 +299,7 @@ def main():
         art[f'smark{st}'], = ax.plot([], [], color=col['sun'], lw=2, zorder=4)
 
     # cycloid artists
-    hole_r, opin_r, Rw, nw = 2.0 + E, 2.0, 9.0, 6
+    hole_r, opin_r, Rw, nw = a.output_pin_radius + E, a.output_pin_radius, a.output_pin_circle, a.output_pins
     ring_pin_ext = gear_outline(NR1E)                  # external teeth on pin ring 1 -> Q
     for ax, st in ((axC1, 1), (axC2, 2)):
         if st == 1:
@@ -267,7 +312,7 @@ def main():
         art[f'c_disc{st}'] = poly(ax, prof, fc='#dce8f5', ec=col['disc'], lw=0.8, alpha=0.95)
         art[f'c_holes{st}'] = [ax.add_patch(Circle((0, 0), hole_r, fc='white', ec=col['disc'], lw=0.6)) for _ in range(nw)]
         art[f'c_opins{st}'] = [ax.add_patch(Circle((0, 0), opin_r, fc=col['o1' if st == 1 else 'o2'], ec='k', lw=0.4)) for _ in range(nw)]
-        art[f'c_ecc{st}'] = ax.add_patch(Circle((0, 0), 4.0, fc='#fbe5c8', ec=col['ecc'], lw=0.8))
+        art[f'c_ecc{st}'] = ax.add_patch(Circle((0, 0), a.bore, fc='#fbe5c8', ec=col['ecc'], lw=0.8))
         art[f'c_shaft{st}'] = ax.add_patch(Circle((0, 0), 1.6, fc=col['ecc'], ec='k', lw=0.4))
         art[f'c_flange{st}'], = ax.plot([], [], color=col['o1' if st == 1 else 'o2'], lw=2.5)
         art[f'c_rmark{st}'], = ax.plot([], [], color=col['ringd'], lw=2)
@@ -329,8 +374,13 @@ def main():
     fig.text(0.01, 0.01, 'Green = o1 (wheel, carrier C1 / flange 1)   Red = o2 (blade mechanism, carrier C2 / flange 2)   '
              'Purple = servo gear Q   Orange = sun / eccentric.   Speeds slowed for viewing; all ratios are the real ones. '
              f'Self-checks passed: planet meshes {P["mesh_err"]:.0e} rad, cycloid pin contact {max(err1, err2):.0e} mm.', fontsize=8, color='#444')
-    anim = FuncAnimation(fig, frame, frames=len(t), interval=1000 / a.fps, blit=False)
-    if a.show:
+    # Faster playback: step through the precomputed motion in bigger strides (drawing, not physics, is the slow part).
+    step = max(1, round(a.speed))
+    frames = range(0, len(t), step)
+    anim = FuncAnimation(fig, frame, frames=frames, interval=1000 / a.fps * step / a.speed, blit=False)
+    if not a.save:
+        if matplotlib.get_backend().lower() in ('agg', 'pdf', 'svg', 'ps', 'cairo'):
+            raise SystemExit('No GUI backend available for a window. Install Tk (or PyQt) for matplotlib, or run with --save to write a video.')
         plt.show(); return
     anim.save(a.out, fps=a.fps, dpi=110, writer='ffmpeg')
     print('saved', a.out)
