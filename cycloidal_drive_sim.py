@@ -36,6 +36,7 @@ Usage
     python cycloidal_drive_sim.py --speed 3          # play the whole run 3x faster
     python cycloidal_drive_sim.py --dxf stage.dxf    # 2D layout of one cycloid stage for CAD (mm), then exits
     python cycloidal_drive_sim.py --forces           # pin / bearing contact forces and Hertz stress for one stage
+    python cycloidal_drive_sim.py --hand-calc        # step-by-step plastic disc failure checks, numbers filled in
     python cycloidal_drive_sim.py --forces --torque 3 --clear 0.05 --disc-E 200 --disc-nu 0.3   # steel disc
     python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 
@@ -224,8 +225,8 @@ def main():
     hole_r = a.output_pin_radius + E
     if a.output_pin_circle - hole_r < a.bore + 1.0:
         raise SystemExit('Output holes cut into the centre bore: raise --output-pin-circle or lower --bore')
-    if a.forces:
-        cycloid_forces.run(a, Rpin, Rr, E, zp, a.output_pin_circle, a.output_pin_radius, a.output_pins)
+    if a.forces or a.hand_calc:
+        cycloid_forces.run(a, Rpin, Rr, E, zp, a.output_pin_circle, a.output_pin_radius, a.output_pins, a.bore)
         return
     if a.dxf:
         write_dxf(a.dxf, Rpin, Rr, E, zp, a.bore, a.output_pin_circle, a.output_pin_radius, a.output_pins)
