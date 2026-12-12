@@ -21,7 +21,7 @@ python cycloidal_drive_sim.py --zp 15 --ecc 0.8
 
 It builds, as separate components:
 - cycloid disc: real profile, centre bore, output holes, offset by e
-- ring pins and housing
+- ring: housing with the ring pins joined into it, one grounded body
 - output hub with the output pins joined to it, reaching down through the disc holes
 - input shaft with the eccentric cam joined to it, sitting in the disc bore
 

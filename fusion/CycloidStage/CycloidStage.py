@@ -2,8 +2,7 @@
 
 What it makes (millimetres, ring centre on the origin, eccentric at 0 deg so the disc centre sits at (+e, 0)):
     Cycloid disc      profile from the closed-form equations (same as cycloidal_drive_sim.py), centre bore, output holes
-    Ring pins         z_p cylinders on the pin circle
-    Housing           ring just outside the pins
+    Ring              housing with the z_p ring pins joined into it (one grounded body)
     Output hub        flange plate just above the disc with the output pins joined to it (one body); the pins
                       reach down through the disc holes. Centre hole clears the input shaft.
     Input shaft       centre shaft with the eccentric cam joined to it (one body). The cam sits in the disc bore,
@@ -42,7 +41,7 @@ PARAMS = {
     'cyc_rshaft': ('2 mm',   'mm', 'Input shaft radius'),
     'cyc_clear':  ('0.1 mm', 'mm', 'Radial clearance: cam in disc bore, shaft in hub hole'),
     'cyc_ext':    ('5 mm',   'mm', 'Shaft stick-out below the disc and above the hub'),
-    'cyc_pclear': ('0.05 mm', 'mm', 'Disc clearance to ring pins and output pins (contact needs a gap at the start)'),
+    'cyc_pclear': ('0.1 mm',  'mm', 'Disc clearance to ring pins and output pins (contact needs a gap at the start)'),
 }
 
 
@@ -175,14 +174,14 @@ def run(context):
         disc_profile = max(sk.profiles, key=lambda p: p.areaProperties().area)
         extrude(disc, disc_profile, 'cyc_b')
 
-        # ---- ring pins and housing (ring frame: origin)
-        pins = new_component(root, f'Ring pins ({zp})', fixed=True)
-        skp = circles_sketch(pins, [((R * math.cos(2 * math.pi * j / zp), R * math.sin(2 * math.pi * j / zp)), rpin) for j in range(zp)])
-        extrude(pins, all_profiles(skp), 'cyc_b')
-
-        housing = new_component(root, 'Housing', fixed=True)
-        skh = circles_sketch(housing, [((0, 0), R + rpin), ((0, 0), R + rpin + wall)])
-        extrude(housing, annulus(skh), 'cyc_b')
+        # ---- ring: housing with the pins joined into it, one grounded body (ring frame: origin).
+        # The housing wall sits at R + rpin/2 so each pin is partly buried in it instead of just touching it;
+        # one solid ring is also what Fusion's contact handles best.
+        ring = new_component(root, f'Ring (housing + {zp} pins)', fixed=True)
+        skh = circles_sketch(ring, [((0, 0), R + rpin / 2), ((0, 0), R + rpin + wall)])
+        extrude(ring, annulus(skh), 'cyc_b')
+        skp = circles_sketch(ring, [((R * math.cos(2 * math.pi * j / zp), R * math.sin(2 * math.pi * j / zp)), rpin) for j in range(zp)])
+        extrude(ring, all_profiles(skp), 'cyc_b', op=adsk.fusion.FeatureOperations.JoinFeatureOperation)
 
         # ---- output hub: plate above the disc, pins joined to it and running down through the disc holes
         hub = new_component(root, f'Output hub + {nout} pins')
@@ -200,7 +199,7 @@ def run(context):
         cam_profile = max(skc.profiles, key=lambda p: p.areaProperties().area)
         extrude(shaft, cam_profile, 'cyc_b', op=adsk.fusion.FeatureOperations.JoinFeatureOperation)
 
-        ui.messageBox(f'Built: disc ({zp - 1} lobes, K1 {K1:.2f}), {zp} ring pins, housing, output hub with {nout} pins,\n'
+        ui.messageBox(f'Built: disc ({zp - 1} lobes, K1 {K1:.2f}), ring (housing + {zp} pins, one body), output hub with {nout} pins,\n'
                       f'input shaft (R {rs * 10:.1f} mm) with eccentric cam (R {cam * 10:.2f} mm, e {e * 10:.2f} mm).\n'
                       'Change the cyc_* parameters and run again to rebuild.')
     except Exception:
