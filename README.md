@@ -2,6 +2,8 @@
 
 Cycloid version of the RobCib wheg differential: a sim that runs it next to the original two-stage planetary, a Fusion 360 script that builds one cycloid stage, and DXF layouts.
 
+Project notes (equations, numbers so far, Fusion workflow, gotchas, next steps, prior art): [docs/notes.md](docs/notes.md)
+
 ## Sim
 
 ```
