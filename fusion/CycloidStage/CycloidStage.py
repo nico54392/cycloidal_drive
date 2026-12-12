@@ -42,6 +42,7 @@ PARAMS = {
     'cyc_rshaft': ('2 mm',   'mm', 'Input shaft radius'),
     'cyc_clear':  ('0.1 mm', 'mm', 'Radial clearance: cam in disc bore, shaft in hub hole'),
     'cyc_ext':    ('5 mm',   'mm', 'Shaft stick-out below the disc and above the hub'),
+    'cyc_pclear': ('0.05 mm', 'mm', 'Disc clearance to ring pins and output pins (contact needs a gap at the start)'),
 }
 
 
@@ -65,10 +66,13 @@ def param(design, name):
     return p
 
 
-def new_component(root, name, dx_cm=0.0):
+def new_component(root, name, dx_cm=0.0, fixed=False):
     m = adsk.core.Matrix3D.create()
     m.translation = adsk.core.Vector3D.create(dx_cm, 0, 0)
     occ = root.occurrences.addNewComponent(m)
+    # Fusion grounds new components to their parent by default; free the moving parts so joints/contact can move them
+    occ.isGroundToParent = fixed
+    occ.isGrounded = fixed
     comp = occ.component
     comp.name = name
     comp.attributes.add(TAG_GROUP, TAG_NAME, '1')
@@ -126,6 +130,7 @@ def run(context):
         rout, Rout, wall = v['cyc_rout'], v['cyc_Rout'], v['cyc_wall']
         hubR, rs, clear = v['cyc_hub_R'], v['cyc_rshaft'], v['cyc_clear']
         cam = bore - clear
+        pclear = v['cyc_pclear']
 
         # Same checks as the sim
         problems = []
@@ -134,7 +139,7 @@ def run(context):
             problems.append(f'K1 = e*zp/R = {K1:.2f} must be below 1 (lower cyc_e or raise cyc_R).')
         if 2 * rpin >= 2 * R * math.sin(math.pi / zp):
             problems.append('Ring pins overlap (lower cyc_rpin or cyc_zp).')
-        if Rout - (rout + e) < bore + 0.1:
+        if Rout - (rout + e + pclear) < bore + 0.1:
             problems.append('Output holes cut into the centre bore (raise cyc_Rout or lower cyc_bore).')
         if rs + e > cam - 0.05:
             problems.append('Shaft pokes out of the eccentric cam: need cyc_rshaft + cyc_e < cyc_bore - cyc_clear.')
@@ -142,6 +147,8 @@ def run(context):
             problems.append('Output pins hit the hub centre hole (raise cyc_Rout or lower cyc_rshaft).')
         if hubR < Rout + rout + 0.05:
             problems.append('Output hub is smaller than the output pin circle (raise cyc_hub_R).')
+        if pclear <= 0:
+            problems.append('cyc_pclear must be above 0, or the disc starts touching the pins and contact ignores them.')
         if problems:
             ui.messageBox('Not built:\n\n' + '\n'.join(problems))
             return
@@ -155,7 +162,7 @@ def run(context):
         sk = disc.sketches.add(disc.xYConstructionPlane)
         sk.isComputeDeferred = True
         fit = adsk.core.ObjectCollection.create()
-        for x, y in cycloid_points(R, rpin, e, zp):
+        for x, y in cycloid_points(R, rpin + pclear, e, zp):
             fit.add(adsk.core.Point3D.create(x, y, 0))
         spline = sk.sketchCurves.sketchFittedSplines.add(fit)
         spline.isClosed = True
@@ -163,17 +170,17 @@ def run(context):
         circles.addByCenterRadius(adsk.core.Point3D.create(0, 0, 0), bore)
         for j in range(nout):
             a = 2 * math.pi * j / nout
-            circles.addByCenterRadius(adsk.core.Point3D.create(Rout * math.cos(a), Rout * math.sin(a), 0), rout + e)
+            circles.addByCenterRadius(adsk.core.Point3D.create(Rout * math.cos(a), Rout * math.sin(a), 0), rout + e + pclear)
         sk.isComputeDeferred = False
         disc_profile = max(sk.profiles, key=lambda p: p.areaProperties().area)
         extrude(disc, disc_profile, 'cyc_b')
 
         # ---- ring pins and housing (ring frame: origin)
-        pins = new_component(root, f'Ring pins ({zp})')
+        pins = new_component(root, f'Ring pins ({zp})', fixed=True)
         skp = circles_sketch(pins, [((R * math.cos(2 * math.pi * j / zp), R * math.sin(2 * math.pi * j / zp)), rpin) for j in range(zp)])
         extrude(pins, all_profiles(skp), 'cyc_b')
 
-        housing = new_component(root, 'Housing')
+        housing = new_component(root, 'Housing', fixed=True)
         skh = circles_sketch(housing, [((0, 0), R + rpin), ((0, 0), R + rpin + wall)])
         extrude(housing, annulus(skh), 'cyc_b')
 
